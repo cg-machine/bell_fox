@@ -30,7 +30,7 @@ const GRAVITY = 1300;
 const JUMP_V = 720;        // прыжок с земли
 const BOUNCE_V = 820;      // отскок от колокольчика
 const BELL_FALL = 45;      // скорость падения колокольчиков
-const POINTS_STEP = 10;      // n-й колокольчик подряд даёт 10*n очков
+const POINTS_STEP = 1;       // n-й колокольчик подряд даёт n очков
 const WISP_EVERY = [9, 15];  // огонёк (x2 к счёту) раз в столько колокольчиков
 const VOLUME = 0.15;
 
@@ -59,7 +59,7 @@ const BTN = { x: W / 2 - 85, y: 318, w: 170, h: 44 };
 let mouseY = 0, overT = 0;
 let wispIn = 8;
 let state, player, bells, particles, lastSpawn, camY, score, maxH, time = 0, mouseX = W / 2;
-let best = +(localStorage.getItem('bell_fox_best') || 0);
+let best = +(localStorage.getItem('bell_fox_best_v2') || 0);
 
 const stars = [];
 for (let i = 0; i < 140; i++) stars.push({ x: Math.random() * W, y: Math.random() * H, r: rand(0.5, 1.8), p: Math.random() * 6.28, d: rand(0.03, 0.12) });
@@ -163,7 +163,7 @@ function step(dt) {
       p.y = 0; p.vy = 0; p.onGround = true; p.squash = 1;
       if (p.bounces > 0) {
         state = 'over'; overT = 0;
-        if (score > best) { best = score; localStorage.setItem('bell_fox_best', best); }
+        if (score > best) { best = score; localStorage.setItem('bell_fox_best_v2', best); }
         blip(160, 0.25);
       } else state = 'ready';
     }
