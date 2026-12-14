@@ -30,7 +30,8 @@ const GRAVITY = 1300;
 const JUMP_V = 720;        // прыжок с земли
 const BOUNCE_V = 820;      // отскок от колокольчика
 const BELL_FALL = 45;      // скорость падения колокольчиков
-const POINTS_PER_BOUNCE = 10;
+const POINTS_STEP = 10;      // n-й колокольчик подряд даёт 10*n очков
+const WISP_EVERY = [9, 15];  // огонёк (x2 к счёту) раз в столько колокольчиков
 const VOLUME = 0.15;
 
 const canvas = document.getElementById('c');
@@ -56,6 +57,7 @@ const lerp = (a, b, t) => a + (b - a) * t;
 
 const BTN = { x: W / 2 - 85, y: 318, w: 170, h: 44 };
 let mouseY = 0, overT = 0;
+let wispIn = 8;
 let state, player, bells, particles, lastSpawn, camY, score, maxH, time = 0, mouseX = W / 2;
 let best = +(localStorage.getItem('bell_fox_best') || 0);
 
@@ -64,10 +66,11 @@ for (let i = 0; i < 140; i++) stars.push({ x: Math.random() * W, y: Math.random(
 
 function reset() {
   state = 'ready';
-  player = { x: W / 2, y: 0, vx: 0, vy: 0, onGround: true, face: 1, bounces: 0, squash: 0 };
+  player = { x: W / 2, y: 0, vx: 0, vy: 0, onGround: true, face: 1, bounces: 0, bells: 0, squash: 0 };
   bells = []; particles = [];
   camY = 0; score = 0; maxH = 0;
   lastSpawn = { x: W / 2, y: 40 };
+  wispIn = Math.round(rand(6, 9));
   fillBells();
 }
 
@@ -78,6 +81,10 @@ function spawnBell() {
   const r = Math.max(13, 26 - (camY + y) / 3000);
   bells.push({ x, y, r, ph: Math.random() * 6.28 });
   lastSpawn.x = x; lastSpawn.y = y;
+  if (--wispIn <= 0) {
+    wispIn = Math.round(rand(WISP_EVERY[0], WISP_EVERY[1]));
+    bells.push({ wisp: true, x: rand(80, W - 80), y: y + 50, r: 16, ph: Math.random() * 6.28, vx: (Math.random() < 0.5 ? -1 : 1) * rand(70, 120) });
+  }
 }
 function fillBells() { while (lastSpawn.y < camY + H + 120) spawnBell(); }
 
@@ -169,6 +176,10 @@ function step(dt) {
   for (let i = bells.length - 1; i >= 0; i--) {
     const b = bells[i];
     b.y -= BELL_FALL * dt;
+    if (b.wisp) {
+      b.x += b.vx * dt;
+      if (b.x < 40 && b.vx < 0 || b.x > W - 40 && b.vx > 0) b.vx = -b.vx;
+    }
     if (b.y < -b.r) { bells.splice(i, 1); continue; }
     if (state === 'over') continue;
     const dx = b.x - p.x, dy = b.y - (p.y + 34);
@@ -177,13 +188,21 @@ function step(dt) {
       bells.splice(i, 1);
       p.vy = BOUNCE_V;
       p.bounces++;
-      score += POINTS_PER_BOUNCE;
-      ding(p.bounces - 1);
-      for (let k = 0; k < 14; k++) {
-        const a = Math.random() * 6.28, v = rand(60, 260);
-        particles.push({ x: b.x, y: b.y, vx: Math.cos(a) * v, vy: Math.sin(a) * v, life: rand(0.4, 0.9), t: 0 });
+      let label;
+      if (b.wisp) {
+        score *= 2; label = '×2';
+        ding(p.bells + 4); setTimeout(() => ding(p.bells + 7), 70);
+      } else {
+        p.bells++;
+        const gain = POINTS_STEP * p.bells;
+        score += gain; label = '+' + gain;
+        ding(p.bells - 1);
       }
-      particles.push({ x: b.x, y: b.y + 30, vx: 0, vy: 60, life: 0.9, t: 0, text: '+' + POINTS_PER_BOUNCE });
+      for (let k = 0; k < (b.wisp ? 26 : 14); k++) {
+        const a = Math.random() * 6.28, v = rand(60, 260);
+        particles.push({ x: b.x, y: b.y, vx: Math.cos(a) * v, vy: Math.sin(a) * v, life: rand(0.4, 0.9), t: 0, wisp: b.wisp });
+      }
+      particles.push({ x: b.x, y: b.y + 30, vx: 0, vy: 60, life: 0.9, t: 0, text: label, wisp: b.wisp });
     }
   }
 
@@ -248,7 +267,32 @@ function drawHills() {
   }
 }
 
+function drawWisp(b) {
+  const y = sy(b.y) + Math.sin(time * 3 + b.ph) * 6;
+  if (y < -50 || y > H + 50) return;
+  ctx.save();
+  ctx.globalAlpha = clamp(b.y / 40, 0, 1);
+  const dir = Math.sign(b.vx);
+  // хвост из затухающих искр
+  for (let k = 5; k >= 1; k--) {
+    ctx.fillStyle = `rgba(140,225,255,${0.07 * (6 - k)})`;
+    ctx.beginPath();
+    ctx.arc(b.x - dir * k * 8, y + Math.sin(time * 6 + b.ph + k * 0.9) * 3, b.r * (0.75 - k * 0.1), 0, 6.28);
+    ctx.fill();
+  }
+  const pulse = 1 + Math.sin(time * 7 + b.ph) * 0.12;
+  const g = ctx.createRadialGradient(b.x, y, 0, b.x, y, b.r * 2.4 * pulse);
+  g.addColorStop(0, 'rgba(255,255,255,1)');
+  g.addColorStop(0.22, 'rgba(190,240,255,0.95)');
+  g.addColorStop(0.5, 'rgba(90,190,255,0.35)');
+  g.addColorStop(1, 'rgba(90,190,255,0)');
+  ctx.fillStyle = g;
+  ctx.beginPath(); ctx.arc(b.x, y, b.r * 2.4 * pulse, 0, 6.28); ctx.fill();
+  ctx.restore();
+}
+
 function drawBell(b) {
+  if (b.wisp) return drawWisp(b);
   const y = sy(b.y);
   if (y < -40 || y > H + 40) return;
   const r = b.r;
@@ -372,10 +416,10 @@ function drawParticles() {
     const a = 1 - q.t / q.life;
     ctx.globalAlpha = a;
     if (q.text) {
-      ctx.fillStyle = '#ffe9a8'; ctx.font = 'bold 18px Segoe UI, sans-serif'; ctx.textAlign = 'center';
+      ctx.fillStyle = q.wisp ? '#9fe8ff' : '#ffe9a8'; ctx.font = (q.wisp ? 'bold 26px' : 'bold 18px') + ' Segoe UI, sans-serif'; ctx.textAlign = 'center';
       ctx.fillText(q.text, q.x, sy(q.y));
     } else {
-      ctx.fillStyle = '#ffe08a';
+      ctx.fillStyle = q.wisp ? '#9fe8ff' : '#ffe08a';
       ctx.beginPath(); ctx.arc(q.x, sy(q.y), 2.5 * a + 0.5, 0, 6.28); ctx.fill();
     }
   }
