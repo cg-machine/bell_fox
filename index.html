@@ -182,8 +182,8 @@ function step(dt) {
     }
     if (b.y < -b.r) { bells.splice(i, 1); continue; }
     if (state === 'over') continue;
-    const dx = b.x - p.x, dy = b.y - (p.y + 34);
-    const rr = b.r + 24;
+    const dx = b.x - p.x, dy = b.y - (p.y + 17);
+    const rr = b.r + 12;
     if (!p.onGround && dx * dx + dy * dy < rr * rr) {
       bells.splice(i, 1);
       p.vy = BOUNCE_V;
@@ -396,7 +396,7 @@ sprite.width = sprite.height = SPR_SIZE * SPR;
 })();
 
 function drawFox() {
-  const p = player, K = 0.74;
+  const p = player, K = 0.37;
   ctx.save();
   ctx.translate(p.x, sy(p.y));
   ctx.scale(p.face, 1);
@@ -405,7 +405,7 @@ function drawFox() {
   let tilt = 0;
   if (!p.onGround) tilt = clamp(-p.vy / 1100, -0.45, 0.55);
   else tilt = Math.sin(time * 20) * 0.07 * clamp(Math.abs(p.vx) / 200, 0, 1);   // покачивание на бегу
-  ctx.translate(0, -30); ctx.rotate(tilt); ctx.translate(0, 30);
+  ctx.translate(0, -15); ctx.rotate(tilt); ctx.translate(0, 15);
   ctx.scale(-K, K);   // спрайт нарисован мордой влево
   ctx.drawImage(sprite, -52 - SPR_PAD, -101 - SPR_PAD, SPR_SIZE, SPR_SIZE);
   ctx.restore();
