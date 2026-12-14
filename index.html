@@ -51,6 +51,7 @@ addEventListener('resize', resize);
 resize();
 
 // ---------- Состояние ----------
+const fmt = n => String(n).replace(/\B(?=(\d{3})+$)/g, ' ');   // 53740921 -> 53 740 921
 const rand = (a, b) => a + Math.random() * (b - a);
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 const lerp = (a, b, t) => a + (b - a) * t;
@@ -195,7 +196,7 @@ function step(dt) {
       } else {
         p.bells++;
         const gain = POINTS_STEP * p.bells;
-        score += gain; label = '+' + gain;
+        score += gain; label = '+' + fmt(gain);
         ding(p.bells - 1);
       }
       for (let k = 0; k < (b.wisp ? 26 : 14); k++) {
@@ -429,11 +430,11 @@ function drawParticles() {
 function drawHud() {
   ctx.fillStyle = '#fff'; ctx.textAlign = 'left'; ctx.textBaseline = 'top';
   ctx.font = 'bold 26px Segoe UI, sans-serif';
-  ctx.fillText(score, 14, 10);
+  ctx.fillText(fmt(score), 14, 10);
   ctx.font = '14px Segoe UI, sans-serif'; ctx.globalAlpha = 0.7;
   ctx.fillText(`${TEXT.height}: ${Math.floor(player.y / 30)} ${TEXT.m}`, 14, 42);
   ctx.textAlign = 'right';
-  ctx.fillText(`${TEXT.best}: ${best}`, W - 14, 14);
+  ctx.fillText(`${TEXT.best}: ${fmt(best)}`, W - 14, 14);
   ctx.globalAlpha = 1; ctx.textAlign = 'center'; ctx.textBaseline = 'alphabetic';
 
   if (state === 'ready') {
@@ -458,7 +459,7 @@ function drawHud() {
     ctx.fillText(TEXT.score, W / 2, py + 66);
     ctx.font = 'bold 40px Segoe UI, sans-serif';
     ctx.fillStyle = '#ffe9a8';
-    ctx.fillText(score, W / 2, py + 114);
+    ctx.fillText(fmt(score), W / 2, py + 114);
     const hot = overBtn();
     ctx.fillStyle = hot ? 'rgba(255,224,138,0.22)' : 'rgba(255,255,255,0.05)';
     ctx.fillRect(BTN.x, BTN.y, BTN.w, BTN.h);
