@@ -78,7 +78,7 @@ function spawnBell() {
   const y = lastSpawn.y + rand(85, 115);
   const x = clamp(lastSpawn.x + rand(-260, 260), 60, W - 60);
   // чем выше, тем мельче колокольчики
-  const r = Math.max(13, 26 - (camY + y) / 3000);
+  const r = Math.max(8, 13 - (camY + y) / 6000);
   bells.push({ x, y, r, ph: Math.random() * 6.28 });
   lastSpawn.x = x; lastSpawn.y = y;
   if (--wispIn <= 0) {
