@@ -78,7 +78,7 @@ function spawnBell() {
   const y = lastSpawn.y + rand(85, 115);
   const x = clamp(lastSpawn.x + rand(-260, 260), 60, W - 60);
   // чем выше, тем мельче колокольчики
-  const r = Math.max(8, 13 - (camY + y) / 6000);
+  const r = Math.max(8.8, 14.3 - (camY + y) / 5500);
   bells.push({ x, y, r, ph: Math.random() * 6.28 });
   lastSpawn.x = x; lastSpawn.y = y;
   if (--wispIn <= 0) {
@@ -182,8 +182,8 @@ function step(dt) {
     }
     if (b.y < -b.r) { bells.splice(i, 1); continue; }
     if (state === 'over') continue;
-    const dx = b.x - p.x, dy = b.y - (p.y + 17);
-    const rr = b.r + 12;
+    const dx = b.x - p.x, dy = b.y - (p.y + 24);
+    const rr = b.r + 17;
     if (!p.onGround && dx * dx + dy * dy < rr * rr) {
       bells.splice(i, 1);
       p.vy = BOUNCE_V;
@@ -396,7 +396,7 @@ sprite.width = sprite.height = SPR_SIZE * SPR;
 })();
 
 function drawFox() {
-  const p = player, K = 0.37;
+  const p = player, K = 0.52;
   ctx.save();
   ctx.translate(p.x, sy(p.y));
   ctx.scale(p.face, 1);
@@ -405,7 +405,7 @@ function drawFox() {
   let tilt = 0;
   if (!p.onGround) tilt = clamp(-p.vy / 1100, -0.45, 0.55);
   else tilt = Math.sin(time * 20) * 0.07 * clamp(Math.abs(p.vx) / 200, 0, 1);   // покачивание на бегу
-  ctx.translate(0, -15); ctx.rotate(tilt); ctx.translate(0, 15);
+  ctx.translate(0, -21); ctx.rotate(tilt); ctx.translate(0, 21);
   ctx.scale(-K, K);   // спрайт нарисован мордой влево
   ctx.drawImage(sprite, -52 - SPR_PAD, -101 - SPR_PAD, SPR_SIZE, SPR_SIZE);
   ctx.restore();
