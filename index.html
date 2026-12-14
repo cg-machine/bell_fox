@@ -1,0 +1,411 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Звонкий лис</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #000; overflow: hidden; }
+  canvas { display: block; position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); touch-action: none; }
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<script>
+'use strict';
+// ---------- Тексты (готово к локализации) ----------
+const TEXT = {
+  title: 'Звонкий лис',
+  hint: 'Веди мышкой — лис бежит за курсором. Клик — прыжок',
+  score: 'Твой счёт',
+  best: 'Рекорд',
+  height: 'Высота',
+  again: 'Играть ещё',
+  m: 'м',
+};
+
+// ---------- Настройки ----------
+const W = 900, H = 600, GROUND = 46;
+const GRAVITY = 1300;
+const JUMP_V = 720;        // прыжок с земли
+const BOUNCE_V = 640;      // отскок от колокольчика
+const BELL_FALL = 45;      // скорость падения колокольчиков
+const POINTS_PER_BOUNCE = 10;
+const VOLUME = 0.15;
+
+const canvas = document.getElementById('c');
+const ctx = canvas.getContext('2d');
+let scale = 1;
+
+function resize() {
+  const dpr = window.devicePixelRatio || 1;
+  const s = Math.min(innerWidth / W, innerHeight / H);
+  canvas.style.width = W * s + 'px';
+  canvas.style.height = H * s + 'px';
+  canvas.width = Math.round(W * s * dpr);
+  canvas.height = Math.round(H * s * dpr);
+  scale = s * dpr;
+}
+addEventListener('resize', resize);
+resize();
+
+// ---------- Состояние ----------
+const rand = (a, b) => a + Math.random() * (b - a);
+const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+const lerp = (a, b, t) => a + (b - a) * t;
+
+const BTN = { x: W / 2 - 85, y: 318, w: 170, h: 44 };
+let mouseY = 0, overT = 0;
+let state, player, bells, particles, lastSpawn, camY, score, maxH, time = 0, mouseX = W / 2;
+let best = +(localStorage.getItem('bell_fox_best') || 0);
+
+const stars = [];
+for (let i = 0; i < 140; i++) stars.push({ x: Math.random() * W, y: Math.random() * H, r: rand(0.5, 1.8), p: Math.random() * 6.28, d: rand(0.03, 0.12) });
+
+function reset() {
+  state = 'ready';
+  player = { x: W / 2, y: 0, vx: 0, vy: 0, onGround: true, face: 1, bounces: 0, squash: 0 };
+  bells = []; particles = [];
+  camY = 0; score = 0; maxH = 0;
+  lastSpawn = { x: W / 2, y: 40 };
+  fillBells();
+}
+
+function spawnBell() {
+  const y = lastSpawn.y + rand(85, 115);
+  const x = clamp(lastSpawn.x + rand(-260, 260), 60, W - 60);
+  // чем выше, тем мельче колокольчики
+  const r = Math.max(13, 26 - (camY + y) / 3000);
+  bells.push({ x, y, r, ph: Math.random() * 6.28 });
+  lastSpawn.x = x; lastSpawn.y = y;
+}
+function fillBells() { while (lastSpawn.y < camY + H + 120) spawnBell(); }
+
+// ---------- Ввод (только мышь) ----------
+let rawX = 0;
+const overBtn = () => rawX >= BTN.x && rawX <= BTN.x + BTN.w && mouseY >= BTN.y && mouseY <= BTN.y + BTN.h;
+function pointerX(e) {
+  const r = canvas.getBoundingClientRect();
+  mouseY = (e.clientY - r.top) / r.height * H;
+  rawX = (e.clientX - r.left) / r.width * W;
+  return clamp((e.clientX - r.left) / r.width * W, 20, W - 20);
+}
+addEventListener('pointermove', e => { mouseX = pointerX(e); });
+addEventListener('pointerdown', e => {
+  mouseX = pointerX(e);
+  initAudio();
+  click();
+});
+function click() {
+  if (state === 'over') { if (overBtn()) reset(); return; }
+  if (player.onGround) {
+    player.vy = JUMP_V; player.onGround = false; state = 'play';
+    blip(330, 0.12);
+  }
+}
+
+// ---------- Звук ----------
+let ac = null, master = null;
+function initAudio() {
+  if (ac) return;
+  try {
+    ac = new (window.AudioContext || window.webkitAudioContext)();
+    master = ac.createGain(); master.gain.value = VOLUME; master.connect(ac.destination);
+  } catch (e) { ac = null; }
+}
+const SCALE = [0, 2, 4, 7, 9, 12, 14, 16, 19, 21, 24];
+function ding(n) {
+  if (!ac) return;
+  const f = 523.25 * Math.pow(2, SCALE[n % SCALE.length] / 12);
+  for (const [mul, vol, dur] of [[1, 0.5, 0.9], [2.76, 0.18, 0.5], [5.4, 0.08, 0.25]]) {
+    const o = ac.createOscillator(), g = ac.createGain();
+    o.type = 'sine'; o.frequency.value = f * mul;
+    g.gain.setValueAtTime(vol, ac.currentTime);
+    g.gain.exponentialRampToValueAtTime(0.001, ac.currentTime + dur);
+    o.connect(g); g.connect(master); o.start(); o.stop(ac.currentTime + dur);
+  }
+}
+function blip(f, dur) {
+  if (!ac) return;
+  const o = ac.createOscillator(), g = ac.createGain();
+  o.type = 'triangle'; o.frequency.setValueAtTime(f, ac.currentTime);
+  o.frequency.exponentialRampToValueAtTime(f * 1.8, ac.currentTime + dur);
+  g.gain.setValueAtTime(0.25, ac.currentTime);
+  g.gain.exponentialRampToValueAtTime(0.001, ac.currentTime + dur);
+  o.connect(g); g.connect(master); o.start(); o.stop(ac.currentTime + dur);
+}
+
+// ---------- Логика ----------
+function step(dt) {
+  time += dt; overT += dt;
+  const p = player;
+
+  // бег за курсором
+  if (state !== 'over') {
+    const want = clamp((mouseX - p.x) * 9, -1000, 1000);
+    p.vx = lerp(p.vx, want, Math.min(1, 14 * dt));
+    p.x = clamp(p.x + p.vx * dt, 20, W - 20);
+    if (Math.abs(mouseX - p.x) > 3) p.face = mouseX > p.x ? 1 : -1;
+  } else p.vx = 0;
+
+  // прыжок / падение
+  if (!p.onGround) {
+    p.vy -= GRAVITY * dt;
+    p.y += p.vy * dt;
+    if (p.y <= 0) {
+      p.y = 0; p.vy = 0; p.onGround = true; p.squash = 1;
+      if (p.bounces > 0) {
+        state = 'over'; overT = 0;
+        if (score > best) { best = score; localStorage.setItem('bell_fox_best', best); }
+        blip(160, 0.25);
+      } else state = 'ready';
+    }
+  }
+  p.squash = Math.max(0, p.squash - dt * 5);
+  maxH = Math.max(maxH, p.y);
+
+  // колокольчики
+  lastSpawn.y -= BELL_FALL * dt;
+  for (let i = bells.length - 1; i >= 0; i--) {
+    const b = bells[i];
+    b.y -= BELL_FALL * dt;
+    if (b.y < -b.r) { bells.splice(i, 1); continue; }
+    if (state === 'over') continue;
+    const dx = b.x - p.x, dy = b.y - (p.y + 22);
+    const rr = b.r + 20;
+    if (!p.onGround && dx * dx + dy * dy < rr * rr) {
+      bells.splice(i, 1);
+      p.vy = BOUNCE_V;
+      p.bounces++;
+      score += POINTS_PER_BOUNCE;
+      ding(p.bounces - 1);
+      for (let k = 0; k < 14; k++) {
+        const a = Math.random() * 6.28, v = rand(60, 260);
+        particles.push({ x: b.x, y: b.y, vx: Math.cos(a) * v, vy: Math.sin(a) * v, life: rand(0.4, 0.9), t: 0 });
+      }
+      particles.push({ x: b.x, y: b.y + 30, vx: 0, vy: 60, life: 0.9, t: 0, text: '+' + POINTS_PER_BOUNCE });
+    }
+  }
+
+  // камера
+  const target = Math.max(0, p.y - 230);
+  camY = lerp(camY, target, Math.min(1, 7 * dt));
+  fillBells();
+
+  for (let i = particles.length - 1; i >= 0; i--) {
+    const q = particles[i];
+    q.t += dt; q.x += q.vx * dt; q.y += q.vy * dt;
+    if (!q.text) q.vy -= 300 * dt;
+    if (q.t >= q.life) particles.splice(i, 1);
+  }
+}
+
+// ---------- Отрисовка ----------
+const sy = y => H - GROUND - (y - camY);   // мировая высота -> экран
+
+function drawSky() {
+  // сверху — чёрное небо, у горизонта — тёплое зарево, которое гаснет с высотой
+  const glow = clamp(1 - camY / 2500, 0, 1);
+  const g = ctx.createLinearGradient(0, 0, 0, H);
+  g.addColorStop(0, '#000');
+  g.addColorStop(0.45, `rgb(${Math.round(18 * glow)},${Math.round(8 * glow)},${Math.round(34 * glow)})`);
+  g.addColorStop(0.8, `rgb(${Math.round(110 * glow)},${Math.round(40 * glow)},${Math.round(70 * glow)})`);
+  g.addColorStop(1, `rgb(${Math.round(235 * glow)},${Math.round(120 * glow)},${Math.round(60 * glow)})`);
+  ctx.fillStyle = g; ctx.fillRect(0, 0, W, H);
+
+  for (const s of stars) {
+    const y = ((s.y + camY * s.d) % H + H) % H;
+    const fade = lerp(clamp(1 - y / (H * 0.75), 0, 1), 1, 1 - glow);
+    ctx.globalAlpha = fade * (0.55 + 0.45 * Math.sin(time * 2 + s.p));
+    ctx.fillStyle = '#fff';
+    ctx.beginPath(); ctx.arc(s.x, y, s.r, 0, 6.28); ctx.fill();
+  }
+  ctx.globalAlpha = 1;
+}
+
+function drawHills() {
+  const layers = [[0.25, '#3a1d3f', 150, 0.008, 40], [0.5, '#24122c', 95, 0.013, 28]];
+  for (const [par, col, base, freq, amp] of layers) {
+    const off = camY * par;
+    if (off > base + amp + GROUND + 40) continue;
+    ctx.fillStyle = col;
+    ctx.beginPath(); ctx.moveTo(0, H + off);
+    for (let x = 0; x <= W; x += 15)
+      ctx.lineTo(x, H - GROUND - base + off + Math.sin(x * freq + base) * amp + Math.sin(x * freq * 2.7) * amp * 0.35);
+    ctx.lineTo(W, H + off); ctx.closePath(); ctx.fill();
+  }
+  // земля
+  const gy = sy(0);
+  if (gy < H + 20) {
+    ctx.fillStyle = '#150b18'; ctx.fillRect(0, gy, W, H - gy + 20);
+    ctx.strokeStyle = '#2c4a2a'; ctx.lineWidth = 2;
+    ctx.beginPath();
+    for (let x = 4; x < W; x += 9) {
+      const h = 6 + 5 * Math.sin(x * 1.7);
+      ctx.moveTo(x, gy + 2); ctx.lineTo(x + Math.sin(time * 1.5 + x) * 2, gy - h);
+    }
+    ctx.stroke();
+  }
+}
+
+function drawBell(b) {
+  const y = sy(b.y);
+  if (y < -40 || y > H + 40) return;
+  const r = b.r;
+  ctx.save();
+  ctx.translate(b.x, y);
+  ctx.globalAlpha = clamp(b.y / 40, 0, 1);
+  ctx.rotate(Math.sin(time * 2.2 + b.ph) * 0.16);
+  // свечение
+  const gl = ctx.createRadialGradient(0, 0, r * 0.3, 0, 0, r * 2);
+  gl.addColorStop(0, 'rgba(255,210,110,0.28)'); gl.addColorStop(1, 'rgba(255,210,110,0)');
+  ctx.fillStyle = gl; ctx.beginPath(); ctx.arc(0, 0, r * 2, 0, 6.28); ctx.fill();
+  // язычок
+  ctx.fillStyle = '#a8641a';
+  ctx.beginPath(); ctx.arc(0, r * 0.95, r * 0.22, 0, 6.28); ctx.fill();
+  // купол
+  const g = ctx.createLinearGradient(-r, 0, r, 0);
+  g.addColorStop(0, '#c98a1e'); g.addColorStop(0.4, '#ffe08a'); g.addColorStop(1, '#b8741a');
+  ctx.fillStyle = g;
+  ctx.beginPath();
+  ctx.moveTo(-r, r * 0.75);
+  ctx.bezierCurveTo(-r * 0.65, r * 0.3, -r * 0.8, -r, 0, -r);
+  ctx.bezierCurveTo(r * 0.8, -r, r * 0.65, r * 0.3, r, r * 0.75);
+  ctx.closePath(); ctx.fill();
+  // ободок и ушко
+  ctx.fillStyle = '#8f5a14';
+  ctx.beginPath(); ctx.ellipse(0, r * 0.75, r, r * 0.16, 0, 0, 6.28); ctx.fill();
+  ctx.strokeStyle = '#ffe08a'; ctx.lineWidth = Math.max(1.5, r * 0.12);
+  ctx.beginPath(); ctx.arc(0, -r * 1.08, r * 0.16, 0, 6.28); ctx.stroke();
+  ctx.restore();
+}
+
+function drawFox() {
+  const p = player;
+  ctx.save();
+  ctx.translate(p.x, sy(p.y));
+  ctx.scale(p.face, 1);
+  const sq = p.squash * 0.25;
+  ctx.scale(1 + sq, 1 - sq);
+  let tilt = 0;
+  if (!p.onGround) tilt = clamp(-p.vy / 900, -0.6, 0.7);
+  ctx.translate(0, -18); ctx.rotate(tilt); ctx.translate(0, 18);
+  const run = p.onGround ? Math.sin(time * 22) * clamp(Math.abs(p.vx) / 200, 0, 1) : 0;
+
+  // хвост
+  ctx.fillStyle = '#d9621f';
+  ctx.beginPath(); ctx.ellipse(-24, -22 + run * 2, 15, 7, -0.5, 0, 6.28); ctx.fill();
+  ctx.fillStyle = '#fff4e6';
+  ctx.beginPath(); ctx.ellipse(-34, -27 + run * 2, 6, 5, -0.5, 0, 6.28); ctx.fill();
+  // лапы
+  ctx.fillStyle = '#3b2218';
+  const air = p.onGround ? 0 : 5;
+  ctx.fillRect(-13 - run * 5 - air, -8, 5, 9);
+  ctx.fillRect(9 + run * 5 + air, -8, 5, 9);
+  // тело
+  ctx.fillStyle = '#e8742c';
+  ctx.beginPath(); ctx.ellipse(0, -17, 19, 12, 0, 0, 6.28); ctx.fill();
+  ctx.fillStyle = '#fff4e6';
+  ctx.beginPath(); ctx.ellipse(6, -12, 9, 6, 0, 0, 6.28); ctx.fill();
+  // уши
+  ctx.fillStyle = '#e8742c';
+  ctx.beginPath(); ctx.moveTo(8, -38); ctx.lineTo(11, -52); ctx.lineTo(18, -40); ctx.fill();
+  ctx.beginPath(); ctx.moveTo(17, -40); ctx.lineTo(24, -52); ctx.lineTo(27, -37); ctx.fill();
+  ctx.fillStyle = '#3b2218';
+  ctx.beginPath(); ctx.moveTo(10.5, -46); ctx.lineTo(11, -52); ctx.lineTo(14, -47); ctx.fill();
+  ctx.beginPath(); ctx.moveTo(21.5, -47); ctx.lineTo(24, -52); ctx.lineTo(25, -46); ctx.fill();
+  // голова
+  ctx.fillStyle = '#e8742c';
+  ctx.beginPath(); ctx.arc(17, -31, 11, 0, 6.28); ctx.fill();
+  ctx.beginPath(); ctx.moveTo(22, -37); ctx.lineTo(36, -27); ctx.lineTo(22, -23); ctx.fill();
+  ctx.fillStyle = '#fff4e6';
+  ctx.beginPath(); ctx.moveTo(18, -27); ctx.lineTo(36, -27); ctx.lineTo(22, -22); ctx.fill();
+  ctx.fillStyle = '#1a0f0a';
+  ctx.beginPath(); ctx.arc(36, -27.5, 2.2, 0, 6.28); ctx.fill();
+  ctx.beginPath(); ctx.arc(20, -33, 1.9, 0, 6.28); ctx.fill();
+  ctx.restore();
+}
+
+function drawParticles() {
+  for (const q of particles) {
+    const a = 1 - q.t / q.life;
+    ctx.globalAlpha = a;
+    if (q.text) {
+      ctx.fillStyle = '#ffe9a8'; ctx.font = 'bold 18px Segoe UI, sans-serif'; ctx.textAlign = 'center';
+      ctx.fillText(q.text, q.x, sy(q.y));
+    } else {
+      ctx.fillStyle = '#ffe08a';
+      ctx.beginPath(); ctx.arc(q.x, sy(q.y), 2.5 * a + 0.5, 0, 6.28); ctx.fill();
+    }
+  }
+  ctx.globalAlpha = 1;
+}
+
+function drawHud() {
+  ctx.fillStyle = '#fff'; ctx.textAlign = 'left'; ctx.textBaseline = 'top';
+  ctx.font = 'bold 26px Segoe UI, sans-serif';
+  ctx.fillText(score, 14, 10);
+  ctx.font = '14px Segoe UI, sans-serif'; ctx.globalAlpha = 0.7;
+  ctx.fillText(`${TEXT.height}: ${Math.floor(player.y / 30)} ${TEXT.m}`, 14, 42);
+  ctx.textAlign = 'right';
+  ctx.fillText(`${TEXT.best}: ${best}`, W - 14, 14);
+  ctx.globalAlpha = 1; ctx.textAlign = 'center'; ctx.textBaseline = 'alphabetic';
+
+  if (state === 'ready') {
+    ctx.font = 'bold 44px Segoe UI, sans-serif';
+    ctx.fillText(TEXT.title, W / 2, 200);
+    ctx.font = '18px Segoe UI, sans-serif'; ctx.globalAlpha = 0.6 + 0.4 * Math.sin(time * 3);
+    ctx.fillText(TEXT.hint, W / 2, 238);
+    ctx.globalAlpha = 1;
+  } else if (state === 'over') {
+    const a = clamp(overT * 3, 0, 1);
+    const px = W / 2 - 190, py = 170, pw = 380, ph = 220;
+    ctx.globalAlpha = a;
+    ctx.fillStyle = 'rgba(0,0,0,0.78)'; ctx.fillRect(px, py, pw, ph);
+    ctx.strokeStyle = '#ffe08a'; ctx.lineWidth = 1.5; ctx.strokeRect(px, py, pw, ph);
+    ctx.strokeStyle = 'rgba(255,224,138,0.35)'; ctx.lineWidth = 1; ctx.strokeRect(px + 6, py + 6, pw - 12, ph - 12);
+    // колокольчик-навершие на рамке
+    ctx.fillStyle = '#000'; ctx.fillRect(W / 2 - 26, py - 3, 52, 12);
+    drawBell({ x: W / 2, y: camY + (H - GROUND - py) + 2, r: 15, ph: 0 });
+    ctx.globalAlpha = a;
+    ctx.fillStyle = '#fff';
+    ctx.font = 'italic 30px Georgia, serif';
+    ctx.fillText(TEXT.score, W / 2, py + 66);
+    ctx.font = 'bold 40px Segoe UI, sans-serif';
+    ctx.fillStyle = '#ffe9a8';
+    ctx.fillText(score, W / 2, py + 114);
+    const hot = overBtn();
+    ctx.fillStyle = hot ? 'rgba(255,224,138,0.22)' : 'rgba(255,255,255,0.05)';
+    ctx.fillRect(BTN.x, BTN.y, BTN.w, BTN.h);
+    ctx.strokeStyle = hot ? '#fff' : '#ffe08a'; ctx.lineWidth = 1.5; ctx.strokeRect(BTN.x, BTN.y, BTN.w, BTN.h);
+    ctx.fillStyle = '#fff'; ctx.font = 'italic 22px Georgia, serif';
+    ctx.fillText(TEXT.again, W / 2, BTN.y + 29);
+    ctx.globalAlpha = 1;
+    canvas.style.cursor = hot ? 'pointer' : 'default';
+  }
+}
+
+function draw() {
+  ctx.setTransform(scale, 0, 0, scale, 0, 0);
+  drawSky();
+  drawHills();
+  for (const b of bells) drawBell(b);
+  drawFox();
+  drawParticles();
+  drawHud();
+}
+
+// ---------- Цикл ----------
+let last = performance.now();
+function frame(now) {
+  let dt = Math.min(0.05, (now - last) / 1000); last = now;
+  // два подшага — чтобы быстрый лис не пролетал сквозь мелкие колокольчики
+  step(dt / 2); step(dt / 2);
+  draw();
+  requestAnimationFrame(frame);
+}
+reset();
+requestAnimationFrame(frame);
+</script>
+</body>
+</html>
